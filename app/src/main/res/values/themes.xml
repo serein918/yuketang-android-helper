@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.YuketangHelper" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#4C6EF5</item>
+    </style>
+</resources>
