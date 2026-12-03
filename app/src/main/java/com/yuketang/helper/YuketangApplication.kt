@@ -26,13 +26,9 @@ class YuketangApplication : Application() {
         super.onCreate()
         instance = this
         storage = AppStorage(this)
-        var tempMode = false
-        cookieJar = PersistentCookieJar(storage) {
-            if (tempMode) "_temp_" else storage.activeUid
-        }
-        api = YuketangApi(storage, cookieJar) { enabled ->
-            tempMode = enabled
-        }
+        // Cookie 归属由 PersistentCookieJar.scopeKey（协程上下文）决定，未指定时回落到当前激活账号
+        cookieJar = PersistentCookieJar(storage) { storage.activeUid }
+        api = YuketangApi(storage, cookieJar)
         aiApiClient = AiApiClient()
         notificationHelper = NotificationHelper(this)
         notificationHelper.createChannels()

@@ -176,6 +176,40 @@ fun LiveLessonScreen(
             }
         }
 
+        if (ui.activeAccount != null && ui.sessionExpired) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = YktOrange)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("登录已失效", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                "服务器已注销本地登录态，请重新扫码登录（推荐「公众号码」，可长按/相册识别）",
+                                color = YktTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(onClick = onOpenLogin, shape = RoundedCornerShape(12.dp)) {
+                            Text("重新登录")
+                        }
+                    }
+                }
+            }
+        }
+
         if (inClassroom) {
             item {
                 Card(

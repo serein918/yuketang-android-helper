@@ -55,6 +55,14 @@ fun CourseListScreen(
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
+                if (ui.sessionExpired) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "登录已失效，课程无法获取。请到「设置」重新登录。",
+                        color = YktOrange,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
 

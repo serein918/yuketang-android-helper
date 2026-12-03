@@ -7,10 +7,14 @@ import com.yuketang.helper.YuketangApplication
 import com.yuketang.helper.data.*
 import com.yuketang.helper.network.AppQrInfo
 import com.yuketang.helper.network.CheckInResult
+import com.yuketang.helper.network.MpLoginEvent
+import com.yuketang.helper.network.MpQrInfo
+import com.yuketang.helper.network.SessionStatus
 import com.yuketang.helper.network.WeChatQrInfo
 import com.yuketang.helper.service.ClassroomLiveState
 import com.yuketang.helper.service.ClassroomMonitorService
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
@@ -41,10 +45,14 @@ data class MainUiState(
     val showLoginDialog: Boolean = false,
     val weChatQrInfo: WeChatQrInfo? = null,
     val appQrInfo: AppQrInfo? = null,
+    val mpQrInfo: MpQrInfo? = null,
+    val mpQrImage: ByteArray? = null,
     val loginStatusText: String = "",
     val aiTestResult: String? = null,
     val isTestingAi: Boolean = false,
-    val lastRefreshHint: String = ""
+    val lastRefreshHint: String = "",
+    /** 当前账号登录态已失效（需重新登录） */
+    val sessionExpired: Boolean = false
 ) {
     val activeAccount: UserAccount?
         get() = accounts.firstOrNull { it.uid == activeUid }
@@ -109,7 +117,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             while (isActive) {
                 delay(15_000)
                 val uid = storage.activeUid
-                if (!uid.isNullOrBlank()) {
+                if (!uid.isNullOrBlank() && !_ui.value.sessionExpired) {
                     val onLessons = api.getOnLesson(uid)
                     sessionManager.updateDetectedLessons(onLessons)
                     _ui.update { it.copy(lastRefreshHint = formatCurrentTime()) }
@@ -155,10 +163,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(showDynamicQrHintLessonId = null) }
     }
 
+    private var refreshJob: Job? = null
+
     fun refreshHomeData() {
         val uid = storage.activeUid ?: return
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _ui.update { it.copy(isRefreshing = true) }
+            // 先校验登录态：失效时自动尝试用最后可用 Cookie 恢复，仍失败则明确提示重新登录（而不是静默显示空列表）
+            when (api.ensureSession(uid)) {
+                SessionStatus.EXPIRED -> {
+                    _ui.update {
+                        it.copy(
+                            isRefreshing = false,
+                            sessionExpired = true,
+                            toastMessage = "登录已失效，请重新登录"
+                        )
+                    }
+                    return@launch
+                }
+                SessionStatus.RECOVERED -> {
+                    _ui.update { it.copy(sessionExpired = false, toastMessage = "登录态已自动恢复") }
+                }
+                SessionStatus.VALID -> _ui.update { it.copy(sessionExpired = false) }
+                SessionStatus.UNKNOWN -> Unit
+            }
             val onLessons = api.getOnLesson(uid)
             sessionManager.updateDetectedLessons(onLessons)
             val courses = api.getLearningCourses(uid)
@@ -395,7 +424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchAccount(uid: String) {
         storage.activeUid = uid
-        _ui.update { it.copy(activeUid = uid) }
+        _ui.update { it.copy(activeUid = uid, sessionExpired = false, allCourses = emptyList()) }
         refreshHomeData()
     }
 
@@ -469,8 +498,92 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showLoginDialog = false,
                 weChatQrInfo = null,
                 appQrInfo = null,
+                mpQrInfo = null,
+                mpQrImage = null,
                 loginStatusText = ""
             )
+        }
+    }
+
+    private fun onLoginSucceeded(user: UserAccount, message: String) {
+        loadFromStorage()
+        _ui.update { it.copy(sessionExpired = false) }
+        refreshHomeData()
+        closeLoginDialog()
+        _ui.update { it.copy(toastMessage = message) }
+    }
+
+    /**
+     * 雨课堂公众号二维码登录：二维码是公众号带参码，微信里「长按识别」或「扫一扫 → 相册」都能识别，
+     * 解决本机无法用另一台手机扫码的问题。二维码过期后自动刷新。
+     */
+    fun startMpQrLogin() {
+        loginPollJob?.cancel()
+        loginPollJob = viewModelScope.launch {
+            var round = 0
+            while (isActive && round < 10) {
+                round++
+                _ui.update {
+                    it.copy(
+                        loginStatusText = if (round == 1) "正在获取公众号登录二维码..." else "二维码已过期，正在自动刷新...",
+                        mpQrInfo = null,
+                        mpQrImage = null
+                    )
+                }
+                var expireAt = Long.MAX_VALUE
+                var finished = false
+                val result = kotlinx.coroutines.withTimeoutOrNull(10 * 60_000L) {
+                    var outcome: Boolean? = null
+                    val collector = launch {
+                        api.mpQrLoginFlow().collect { ev ->
+                            when (ev) {
+                                is MpLoginEvent.Qr -> {
+                                    expireAt = System.currentTimeMillis() + ev.info.expireSeconds * 1000L
+                                    val bytes = api.downloadBytes(ev.info.imageUrl)
+                                    _ui.update {
+                                        it.copy(
+                                            mpQrInfo = ev.info,
+                                            mpQrImage = bytes,
+                                            loginStatusText = if (bytes != null)
+                                                "微信长按识别或保存到相册后用「扫一扫→相册」识别"
+                                            else "二维码图片加载失败，请点击刷新"
+                                        )
+                                    }
+                                }
+                                is MpLoginEvent.Success -> {
+                                    _ui.update { it.copy(loginStatusText = "扫码成功，正在登录...") }
+                                    val user = api.completeMpLogin(ev.userId, ev.auth)
+                                    if (user != null) {
+                                        onLoginSucceeded(user, "登录成功：${user.name}")
+                                        outcome = true
+                                    } else {
+                                        _ui.update { it.copy(loginStatusText = "换取登录态失败，请重试或改用其他方式") }
+                                        outcome = false
+                                    }
+                                    finished = true
+                                    cancel()
+                                }
+                                is MpLoginEvent.Failed -> {
+                                    _ui.update { it.copy(loginStatusText = "获取二维码失败：${ev.message}") }
+                                    outcome = false
+                                    finished = true
+                                    cancel()
+                                }
+                            }
+                        }
+                    }
+                    // 监控过期：到期后结束本轮，外层循环自动刷新
+                    while (isActive && collector.isActive) {
+                        if (System.currentTimeMillis() > expireAt) {
+                            collector.cancel()
+                            break
+                        }
+                        delay(1000)
+                    }
+                    outcome
+                }
+                if (finished || result != null) break
+            }
         }
     }
 

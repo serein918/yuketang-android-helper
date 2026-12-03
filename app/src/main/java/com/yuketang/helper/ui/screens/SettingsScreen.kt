@@ -1,5 +1,14 @@
 package com.yuketang.helper.ui.screens
 
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -35,6 +46,7 @@ fun SettingsScreen(
     onCloseLoginDialog: () -> Unit,
     onStartWeChatLogin: () -> Unit,
     onStartAppQrLogin: () -> Unit,
+    onStartMpLogin: () -> Unit,
     onImportCookie: (String) -> Unit,
     onSwitchAccount: (String) -> Unit,
     onDeleteAccount: (String) -> Unit,
@@ -330,6 +342,7 @@ fun SettingsScreen(
             onDismiss = onCloseLoginDialog,
             onStartWeChat = onStartWeChatLogin,
             onStartAppQr = onStartAppQrLogin,
+            onStartMp = onStartMpLogin,
             onImportCookie = onImportCookie
         )
     }
@@ -357,6 +370,7 @@ private fun LoginModalDialog(
     onDismiss: () -> Unit,
     onStartWeChat: () -> Unit,
     onStartAppQr: () -> Unit,
+    onStartMp: () -> Unit,
     onImportCookie: (String) -> Unit
 ) {
     var tabIndex by remember { mutableIntStateOf(0) }
@@ -368,13 +382,58 @@ private fun LoginModalDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TabRow(selectedTabIndex = tabIndex) {
-                    Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("微信扫码", fontSize = 12.sp) })
-                    Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("APP扫码", fontSize = 12.sp) })
-                    Tab(selected = tabIndex == 2, onClick = { tabIndex = 2 }, text = { Text("Cookie", fontSize = 12.sp) })
+                    Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("公众号码", fontSize = 12.sp) })
+                    Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("微信扫码", fontSize = 12.sp) })
+                    Tab(selected = tabIndex == 2, onClick = { tabIndex = 2 }, text = { Text("APP扫码", fontSize = 12.sp) })
+                    Tab(selected = tabIndex == 3, onClick = { tabIndex = 3 }, text = { Text("Cookie", fontSize = 12.sp) })
                 }
 
                 when (tabIndex) {
                     0 -> {
+                        LaunchedEffect(Unit) {
+                            if (ui.mpQrInfo == null) onStartMp()
+                        }
+                        val context = LocalContext.current
+                        val bitmap = remember(ui.mpQrImage) {
+                            ui.mpQrImage?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (bitmap != null) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "雨课堂公众号登录二维码",
+                                    modifier = Modifier.size(200.dp)
+                                )
+                            } else {
+                                CircularProgressIndicator(modifier = Modifier.padding(24.dp))
+                            }
+                            Text(ui.loginStatusText, fontSize = 12.sp, color = YktTextSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(
+                                    enabled = ui.mpQrImage != null,
+                                    onClick = {
+                                        val ok = ui.mpQrImage?.let { saveImageToGallery(context, it) } ?: false
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "已保存到相册，打开微信「扫一扫」→ 右上角相册 选择该图片" else "保存失败，请截图后在微信中识别",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                ) { Text("保存到相册") }
+                                TextButton(onClick = { openWeChat(context) }) { Text("打开微信") }
+                                TextButton(onClick = onStartMp) { Text("刷新") }
+                            }
+                            Text(
+                                "此码为雨课堂公众号二维码，本机登录可：保存到相册 → 微信扫一扫 → 相册识别；或截图发到「文件传输助手」后长按识别。",
+                                fontSize = 11.sp,
+                                color = YktTextSecondary
+                            )
+                        }
+                    }
+                    1 -> {
                         LaunchedEffect(Unit) {
                             if (ui.weChatQrInfo == null) onStartWeChat()
                         }
@@ -392,10 +451,15 @@ private fun LoginModalDialog(
                                 CircularProgressIndicator(modifier = Modifier.padding(24.dp))
                             }
                             Text(ui.loginStatusText, fontSize = 12.sp, color = YktTextSecondary)
+                            Text(
+                                "注意：微信网站登录码受微信限制，不支持相册/长按识别，只能用另一台设备的微信摄像头扫。",
+                                fontSize = 11.sp,
+                                color = YktOrange
+                            )
                             TextButton(onClick = onStartWeChat) { Text("刷新二维码") }
                         }
                     }
-                    1 -> {
+                    2 -> {
                         LaunchedEffect(Unit) {
                             if (ui.appQrInfo == null) onStartAppQr()
                         }
@@ -416,7 +480,7 @@ private fun LoginModalDialog(
                             TextButton(onClick = onStartAppQr) { Text("刷新二维码") }
                         }
                     }
-                    2 -> {
+                    3 -> {
                         Text(
                             "粘贴浏览器或抓包得到的 sessionid 或完整 Cookie 字符串：",
                             fontSize = 12.sp,
@@ -446,4 +510,42 @@ private fun LoginModalDialog(
             TextButton(onClick = onDismiss) { Text("关闭") }
         }
     )
+}
+
+/** 保存二维码到系统相册（Android 10+ 无需存储权限） */
+private fun saveImageToGallery(context: Context, bytes: ByteArray): Boolean {
+    return try {
+        val name = "yuketang_login_${System.currentTimeMillis()}.jpg"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/YuketangHelper")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } else {
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+            @Suppress("DEPRECATION")
+            MediaStore.Images.Media.insertImage(context.contentResolver, bitmap, name, "雨课堂登录二维码") != null
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun openWeChat(context: Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage("com.tencent.mm")
+    if (intent != null) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    } else {
+        Toast.makeText(context, "未检测到微信", Toast.LENGTH_SHORT).show()
+    }
 }

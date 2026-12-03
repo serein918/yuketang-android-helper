@@ -92,7 +92,7 @@ class AppStorage(context: Context) {
     fun removeAccount(uid: String) {
         val list = getAccounts().filterNot { it.uid == uid }
         saveAccounts(list)
-        prefs.edit().remove("cookies_$uid").apply()
+        prefs.edit().remove("cookies_$uid").remove("cookies_backup_$uid").apply()
         if (activeUid == uid) {
             activeUid = list.firstOrNull()?.uid
         }
@@ -115,7 +115,14 @@ class AppStorage(context: Context) {
     fun getCookiesJson(uid: String): String? = prefs.getString("cookies_$uid", null)
 
     fun saveCookiesJson(uid: String, json: String) {
-        prefs.edit().putString("cookies_$uid", json).apply()
+        // 使用 commit 同步落盘，避免进程被系统回收时最新 Cookie 丢失
+        prefs.edit().putString("cookies_$uid", json).commit()
+    }
+
+    fun getCookiesBackup(uid: String): String? = prefs.getString("cookies_backup_$uid", null)
+
+    fun saveCookiesBackup(uid: String, json: String) {
+        prefs.edit().putString("cookies_backup_$uid", json).apply()
     }
 
     fun getAiApiConfig(): AiApiConfig {

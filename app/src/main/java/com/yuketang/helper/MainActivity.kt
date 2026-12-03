@@ -250,6 +250,7 @@ class MainActivity : ComponentActivity() {
                                     onCloseLoginDialog = viewModel::closeLoginDialog,
                                     onStartWeChatLogin = viewModel::startWeChatQrLogin,
                                     onStartAppQrLogin = viewModel::startAppQrLogin,
+                                    onStartMpLogin = viewModel::startMpQrLogin,
                                     onImportCookie = viewModel::importRawCookie,
                                     onSwitchAccount = viewModel::switchAccount,
                                     onDeleteAccount = viewModel::deleteAccount,
